@@ -100,7 +100,7 @@ typedef struct {
 } ambe_encoder;
 
 void ambe_enc_init(ambe_encoder *e);
-/* the same encoder for D-STAR (AMBE 3600x2400: the frames as sent; no speech: D-STAR's standard silence frame) */
+/* the same encoder for D-STAR (AMBE 3600x2400: the frames as sent; no speech: the background as an unvoiced frame) */
 void ambe_enc_init_dstar(ambe_encoder *e);
 /* 160 input samples in; a frame out (returns 1) once the look-ahead is there: the output lags the input by
    AMBE_ENC_DELAY frames. At the end, push AMBE_ENC_DELAY frames of zeros to get the last ones. */
