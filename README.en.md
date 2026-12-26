@@ -22,7 +22,8 @@ by DVSI's decoder: our encoder 3.13, DVSI's own encoder 2.97.
 - Research log, what was tried, and the numbers: `docs/notes.md` (in Chinese)
 
 **D-STAR (AMBE 3600x2400)**: D-STAR uses the older AMBE, also 72 bits a frame (49 parameter bits +
-Golay), but with other bit positions, codebooks (mbelib's `AmbePlus*`, named `Dstar*` here) and a pitch formula; the
+Golay), but with other bit positions, codebooks (mbelib's `AmbePlus*`, named `Dstar*` here), pitch,
+number of harmonics, prediction and gain rules (measured, below); the
 interleave follows D-STAR's bytes on the air (each byte LSB first, dsd's dW/dX). The frame's error correction, the
 spectral amplitude decoding and the synthesis are shared with AMBE+2: `ambe_dstar_decode_frame()`,
 `ambe_dstar_decode_parms()`, `ambe_dec_frame_dstar()`, fixed point (c/ambe) only. DVSI's test package has no D-STAR
@@ -30,8 +31,13 @@ rate (none of its 72-bit rates r1/11/16/33/35/39/48 decodes as D-STAR), so the c
 `python py/dstar_check.py <an ircDDBGateway .ambe file>` (Golay corrections, per-frame energy correlation;
 ircDDBGateway's en_GB, 2444 frames: 0 corrections, 0.987). D-STAR tone frames are played as silence.
 Encoding: `ambe_enc_init_dstar()`, the AMBE+2 analysis and quantizer with D-STAR's codebooks, pitch, voicing and bit
-positions (`rate_t`); no speech: D-STAR's standard silence frame. zh6 encoded and decoded: PESQ 2.97 with our decoder,
-2.78 with mbelib (AMBE+2: 3.05). **C1 is a Golay(24,12) word**: its 24th bit (the even parity of C1's 23, XOR the PN's
+positions (`rate_t`); no speech: the background as an unvoiced frame (b0 123), as DVSI's
+encoder sends it. **Four rules differ from mbelib's**, measured on DVSI's decoder in an IC-705 (OpenDMR #760; steady
+frames and steps of one parameter): f0 = 2^(-(b0 + 195.626) / 45.938) cycles a sample; L = 0.4627 / f0 rounded down, 9 at
+least; the last frame's spectrum predicts 0.80 of the next (AMBE+2: 0.65); the gain is 2 x Dg without memory. Two
+decoders with mbelib's rules agree with each other, so only a genuine one shows the error. PESQ of our encoder's speech
+out of the IC-705, before and after: English 2.08 -> 3.39, Chinese 1.52 -> 3.13. mbelib decodes the new frames worse
+(2.1, 1.6). **C1 is a Golay(24,12) word**: its 24th bit (the even parity of C1's 23, XOR the PN's
 24th bit) sits where DMR has C2's first bit (`fr[2][10]`, mbelib's "unused bit 24"); all 2444 ircDDBGateway frames
 agree. Left 0, MMDVMHost counted 1 of 48 bits wrong in about half our frames (BER 1 %); set, 0.0 %. Decoding counts it
 as an error when wrong.

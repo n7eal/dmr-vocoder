@@ -58,14 +58,18 @@ def main():
     out.append(array("AmbeDgQ12", "short", [q12(v) for v in T.AmbeDg]))
     for name in ("AmbePRBA24", "AmbePRBA58", "AmbeHOCb5", "AmbeHOCb6", "AmbeHOCb7", "AmbeHOCb8"):
         out.append(array(name + "Q12", "short", [tuple(q12(v) for v in r) for r in getattr(T, name)]))
-    # D-STAR AMBE 3600x2400 (ambe_dstar.c): its codebooks, L, and w0 = 2 pi f0 with mbelib's
-    # f0 = 2^(-4.311767578125 - 0.021336 (b0 + 0.5)) as a phase step (2^32 = 2 pi); flash only (once a frame)
+    # D-STAR AMBE 3600x2400 (ambe_dstar.c): its codebooks, w0 = 2 pi f0 as a phase step (2^32 = 2 pi) and L; flash only
+    # (once a frame). f0 = 2^(-(b0 + 195.626) / 45.938) and L = 0.4627 / f0 rounded down, 9 at least: measured on DVSI's
+    # decoder in an IC-705 (OpenDMR #760; steady frames of 28 values of b0: f0 within 0.03 %; L from the spectra).
+    # mbelib's guess, 2^(-4.311767578125 - 0.021336 (b0 + 0.5)) and the L of its AmbePlusLtable, is 4.5 % low at b0 0,
+    # 0.7 % at 121, with up to 4 harmonics too many: the spectrum's blocks then sit on the wrong harmonics
+    dstar_f0 = [2 ** (-(b0 + 195.626) / 45.938) for b0 in range(126)]
     out.append(array("DstarDgQ12", "short", [q12(v) for v in T.DstarDg]))
     for name in ("DstarPRBA24", "DstarPRBA58", "DstarHOCb5", "DstarHOCb6", "DstarHOCb7", "DstarHOCb8"):
         out.append(array(name + "Q12", "short", [tuple(q12(v) for v in r) for r in getattr(T, name)]))
-    out.append(array("DstarLtable", "unsigned char", [int(v) for v in T.DstarLtable]))
+    out.append(array("DstarLtable", "unsigned char", [min(56, max(9, int(0.4627 / f0))) for f0 in dstar_f0]))
     out.append(array("DstarW0Q32", "unsigned int",
-                     [int(round(2 ** (-4.311767578125 - 2.1336e-2 * (b0 + 0.5)) * 2 ** 32)) for b0 in range(126)]))
+                     [int(round(f0 * 2 ** 32)) for f0 in dstar_f0]))
     out.append(array("AmbeLog2Q12", "short", [q12(math.log2(1 + i / 256)) for i in range(257)]))
     out.append(array("AmbeExp2Q15", "unsigned short", [min(65535, int(round(32768 * 2 ** (i / 256)))) for i in range(257)]))
     # the integer encoder (ambe_enc.c; the constants of ambe_analysis.py)

@@ -36,9 +36,9 @@ static const short *hoc_row(int i, int b)
 }
 
 /* From the codebook rows (cur->L, cur->gamma set): the prediction residuals, then log2 Ml and Ml against the previous
-   frame. The same for AMBE+2 and D-STAR's AMBE, only the codebooks differ. hoc[i]: block i + 1's row (k = 3..6) */
+   frame. The same for AMBE+2 and D-STAR's AMBE, only the codebooks and the prediction's share rho (Q12) differ. hoc[i]: block i + 1's row (k = 3..6) */
 static void spectrum(ambe_parms *cur, ambe_parms *prev, const short prba24[3], const short prba58[4],
-                     const short *const hoc[4])
+                     const short *const hoc[4], int32_t rho)
 {
     int L = cur->L;
     int32_t Gm[9] = {0};
@@ -106,10 +106,10 @@ static void spectrum(ambe_parms *cur, ambe_parms *prev, const short prba24[3], c
         pred[l] = a + (((c - a) * frac) >> 12);
         psum += pred[l];
     }
-    int32_t sum43 = ((psum / Lc) * 2662) >> 12; /* 0.65 x the mean */
+    int32_t sum43 = ((psum / Lc) * rho) >> 12; /* rho x the mean */
     int32_t big_gamma = cur->gamma - log2_q12((uint32_t)Lc) / 2 - tsum / Lc;
     for (int l = 1; l <= Lc; l++) {
-        int32_t v = Tl[l] + ((pred[l] * 2662) >> 12) - sum43 + big_gamma;
+        int32_t v = Tl[l] + ((pred[l] * rho) >> 12) - sum43 + big_gamma;
         cur->log2Ml[l] = v;
         /* Ml = exp(0.693 log2Ml) = 2^(0.99979 log2Ml), as mbelib */
         uint32_t m = exp2_q12(v - ((v * 881) >> 22), 6);
@@ -151,7 +151,7 @@ int ambe_decode_parms(const uint8_t d49[49], ambe_parms *cur, ambe_parms *prev)
     }
     cur->gamma = AmbeDgQ12[b[2]] + prev->gamma / 2;
     const short *hoc[4] = {hoc_row(1, b[5]), hoc_row(2, b[6]), hoc_row(3, b[7]), hoc_row(4, b[8])};
-    spectrum(cur, prev, AmbePRBA24Q12[b[3]], AmbePRBA58Q12[b[4]], hoc);
+    spectrum(cur, prev, AmbePRBA24Q12[b[3]], AmbePRBA58Q12[b[4]], hoc, AMBE_RHO_Q12);
     return 0;
 }
 
@@ -209,9 +209,12 @@ int ambe_dstar_decode_parms(const uint8_t d49[49], ambe_parms *cur, ambe_parms *
         int j = (int)(((cur->w0q >> 4) * (uint32_t)l) >> 24);
         cur->Vl[l] = (b1 >> (3 - (j >> 1))) & 1;
     }
-    cur->gamma = DstarDgQ12[field(d49, DSTAR_B2, 6)] + prev->gamma / 2;
+    /* no memory in the gain: on the IC-705 a step of b2 is there in one frame, at the level mbelib's
+       Dg + 0.5 x the last gamma ends at */
+    cur->gamma = 2 * DstarDgQ12[field(d49, DSTAR_B2, 6)];
     const short *hoc[4] = {DstarHOCb5Q12[field(d49, DSTAR_B5, 4)], DstarHOCb6Q12[field(d49, DSTAR_B6, 4)],
                            DstarHOCb7Q12[field(d49, DSTAR_B7, 4)], DstarHOCb8Q12[field(d49, DSTAR_B8, 3) << 1]};
-    spectrum(cur, prev, DstarPRBA24Q12[field(d49, DSTAR_B3, 9)], DstarPRBA58Q12[field(d49, DSTAR_B4, 7)], hoc);
+    spectrum(cur, prev, DstarPRBA24Q12[field(d49, DSTAR_B3, 9)], DstarPRBA58Q12[field(d49, DSTAR_B4, 7)], hoc,
+             DSTAR_RHO_Q12);
     return 0;
 }

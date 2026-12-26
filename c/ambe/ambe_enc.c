@@ -650,7 +650,8 @@ typedef struct {
 
 static const rate_t RATE_DMR = {120, 32, 32, AmbeDgQ12, AmbePRBA24Q12, AmbePRBA58Q12,
                                 {AmbeHOCb5Q12, AmbeHOCb6Q12, AmbeHOCb7Q12, AmbeHOCb8Q12}, {32, 16, 16, 8}, {1, 1, 1, 1}};
-static const rate_t RATE_DSTAR = {126, 16, 64, DstarDgQ12, DstarPRBA24Q12, DstarPRBA58Q12,
+static const rate_t RATE_DSTAR = {124, /* 124, 125: silence, 126, 127: a tone */
+                                  16, 64, DstarDgQ12, DstarPRBA24Q12, DstarPRBA58Q12,
                                   {DstarHOCb5Q12, DstarHOCb6Q12, DstarHOCb7Q12, DstarHOCb8Q12}, {16, 16, 16, 8}, {1, 1, 1, 2}};
 static const rate_t *rate = &RATE_DMR;
 static int dstar_rate; /* rate == &RATE_DSTAR */
@@ -751,10 +752,16 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
     return b0;
 }
 
-static void noise_amplitudes(const int16_t *sr, const int16_t *si, int ex, int32_t *log2a)
+/* No speech in D-STAR's AMBE: the background as an unvoiced frame of the longest pitch, as DVSI's encoder sends it
+   (ircDDBGateway's announcements: b0 123, b1 0, never a silence frame; the frames of a silent input are the
+   same as ours). JARL's silence frame (b0 124), which we sent before, is mute in DVSI's decoder */
+#define DSTAR_NOISE_B0 123
+
+/* no speech: the background's amplitudes, unvoiced, of L harmonics of w0 (in 1024-point bins, Q16) */
+static void noise_amplitudes(const int16_t *sr, const int16_t *si, int ex, uint32_t w0, int L, int32_t *log2a)
 {
-    harmonic_fit(sr, si, (32u << 16) >> FSH, 14, &fit); /* w0 = 2 pi / 32 */
-    for (int l = 1; l <= 14; l++) {
+    harmonic_fit(sr, si, w0 >> FSH, L, &fit);
+    for (int l = 1; l <= L; l++) {
         log2a[l] = log2_amp(&fit, l, ex, 0);
     }
 }
@@ -1045,7 +1052,8 @@ static void quantize(ambe_encoder *e, int b0, const int *vl, const int32_t *log2
     for (int l = 1; l <= L; l++) {
         sum += log2ml[l];
     }
-    int32_t gamma = sum / L + log2_q12((uint32_t)L) / 2, gt = gamma - prev->gamma / 2, bd = 0;
+    int32_t gamma = sum / L + log2_q12((uint32_t)L) / 2, bd = 0;
+    int32_t gt = dstar_rate ? gamma / 2 : gamma - prev->gamma / 2; /* D-STAR's gain has no memory */
     for (int c = 0; c < rate->ndg; c++) {
         int32_t d = iabs(rate->dg[c] - gt);
         if (c == 0 || d < bd) {
@@ -1060,11 +1068,12 @@ static void quantize(ambe_encoder *e, int b0, const int *vl, const int32_t *log2
         lm[l] = lm[prev->L];
     }
     lm[0] = lm[1];
+    int32_t rho = dstar_rate ? DSTAR_RHO_Q12 : AMBE_RHO_Q12;
     for (int l = 1; l <= L; l++) {
         int t = prev->L * l, k = t / L;
         int32_t frac = ((t % L) << 12) / L;
         int32_t pred = lm[k] + (((lm[k + 1] - lm[k]) * frac) >> 12);
-        r[l] = log2ml[l] - ((pred * 2662) >> 12); /* 0.65 */
+        r[l] = log2ml[l] - ((pred * rho) >> 12);
     }
     /* the HOC of each block's DCT as the start of weighted(), which picks b3, b4 and then the HOC */
     int s = 1;
@@ -1140,9 +1149,6 @@ void ambe_enc_init_dstar(ambe_encoder *e)
     e->dstar = 1;
 }
 
-/* D-STAR's silence frame (JARL STD 7.0 6.6), as sent */
-static const uint8_t DSTAR_SILENCE[9] = {0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8};
-
 int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9])
 {
     rate = e->dstar ? &RATE_DSTAR : &RATE_DMR;
@@ -1189,15 +1195,13 @@ int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9])
         PROF(1, w0 = pitch(e, k, sr, si));
         PROF(2, b0 = harmonics(e, sr, si, ex, w0, level, voiced, log2a, en));
         PROF(3, quantize(e, b0, voiced, log2a, en, d49));
-    } else if (e->dstar) { /* no silence code in D-STAR's AMBE: its standard silence frame (the mirror decodes it) */
-        memcpy(out9, DSTAR_SILENCE, 9);
-        ambe_dstar_decode_frame(out9, d49);
-        ambe_dstar_decode_parms(d49, &e->qcur, &e->qprev);
-        e->qprev = e->qcur;
-        return 1;
     } else {
-        noise_amplitudes(sr, si, ex, log2a);
-        quantize(e, 124, NULL, log2a, NULL, d49);
+        int b0 = e->dstar ? DSTAR_NOISE_B0 : 124; /* 124: w0 = 2 pi / 32, L 14 */
+        noise_amplitudes(sr, si, ex, e->dstar ? DstarW0Q32[DSTAR_NOISE_B0] >> 6 : 32u << 16,
+                         e->dstar ? DstarLtable[DSTAR_NOISE_B0] : 14, log2a);
+        memset(voiced, 0, sizeof(voiced)); /* all unvoiced, voicing code 0 */
+        memset(en, 0, sizeof(en));
+        quantize(e, b0, voiced, log2a, en, d49);
     }
     if (e->dstar) {
         ambe_dstar_encode_frame(d49, out9);

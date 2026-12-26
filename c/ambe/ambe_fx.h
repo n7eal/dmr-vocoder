@@ -16,6 +16,11 @@
 #define AMBE_SCRATCH_WORDS 2052
 extern int32_t ambe_scratch[AMBE_SCRATCH_WORDS];
 
+/* The share of the last frame's spectrum in the prediction, Q12. D-STAR's measured on DVSI's decoder in an IC-705
+   (OpenDMR #760): after a step of the parameters the harmonics settle by 0.80 a frame (mbelib has 0.65 for both) */
+#define AMBE_RHO_Q12  2662 /* 0.65 */
+#define DSTAR_RHO_Q12 3277 /* 0.80 */
+
 /* cos of a phase (2^32 = 2 pi), Q12: from the quarter table, cos(pi - x) = -cos(x), cos(2 pi - x) = cos(x) */
 static inline int32_t cos_q12(uint32_t ph)
 {
