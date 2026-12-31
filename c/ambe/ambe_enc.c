@@ -37,6 +37,9 @@
 #define NI 301
 #define NP 217                   /* the pitch grid: P = 20 .. 128 in half samples */
 #define TRACK_PMAX_I 160         /* grid index of P = 100: longer periods count as aperiodic */
+/* D-STAR: up to the grid's end, P = 128: a deep voice goes under 80 Hz, and there most of it was sent as noise, raspy.
+   The long periods have E a little higher, so that a higher voice is not taken for one an octave lower */
+#define LONG_HANDICAP Q16(0.1)
 #define Q16(v) ((int32_t)((v) * 65536.0 + ((v) < 0 ? -0.5 : 0.5)))
 #define Q12(v) ((int32_t)((v) * 4096.0 + ((v) < 0 ? -0.5 : 0.5)))
 /* the constants of py/ambe_analysis.py */
@@ -51,6 +54,7 @@
 #define VOICE_E_NONE 0.8f
 #define LONG_P 95.0f
 #define LONG_MAX_E 0.3f
+#define DSTAR_LONG_MAX_E 0.45f
 #define SUBMULT_TOL Q16(0.05)
 #define SUBMULT_MAXERR Q16(1.0)
 #define SUBMULT_GIVE_UP Q16(0.1) /* refine(): a submultiple's search given up this far above its bar */
@@ -388,10 +392,6 @@ static AMBE_RAM void compute_E(const ambe_encoder *e, long k, int32_t *E)
     int32_t d = n0 >> 12; /* a 32-bit division a period: the ratio to 1 / 4096 */
     d = d < 1 ? 1 : d;
     for (int i = 0; i < NP; i++) {
-        if (i > TRACK_PMAX_I) {
-            E[i] = 65536;
-            continue;
-        }
         int p2 = 40 + i, nl = 300 / p2; /* 2 P; int(150 / P) */
         int32_t tot = 0;
         for (int m = 1; m <= nl; m++) {
@@ -412,6 +412,9 @@ static const int32_t *E_of(ambe_encoder *e, long f)
     int slot = (int)(f % 3);
     if (e->E_tag[slot] != f) {
         PROF(6, compute_E(e, f, e->E[slot]));
+        for (int i = TRACK_PMAX_I + 1; i < NP; i++) { /* here and not in compute_E(), whose place in RAM is small */
+            e->E[slot][i] = e->dstar ? e->E[slot][i] + LONG_HANDICAP : 65536;
+        }
         e->E_tag[slot] = f;
     }
     return e->E[slot];
@@ -733,7 +736,7 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
     float te = e->track_e * (1.0f / 65536);
     float quiet = (level - QUIET_NONE) / (QUIET_FULL - QUIET_NONE);
     quiet = quiet < 0 ? 0 : quiet > 1 ? 1 : quiet;
-    if (te > (1 / f0 >= LONG_P ? LONG_MAX_E : VOICE_MAX_E)) {
+    if (te > (1 / f0 >= LONG_P ? (dstar_rate ? DSTAR_LONG_MAX_E : LONG_MAX_E) : VOICE_MAX_E)) {
         quiet = 0;
     }
     float r = (VOICE_E_NONE - te) / (VOICE_E_NONE - VOICE_E_FULL);
