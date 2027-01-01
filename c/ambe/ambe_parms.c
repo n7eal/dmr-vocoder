@@ -218,3 +218,34 @@ int ambe_dstar_decode_parms(const uint8_t d49[49], ambe_parms *cur, ambe_parms *
              DSTAR_RHO_Q12);
     return 0;
 }
+
+/* ---- of the encoder, what needs no speed: its place in the radio's RAM (all of ambe_enc.c) is full ---- */
+
+void ambe_enc_init(ambe_encoder *e)
+{
+    memset(e, 0, sizeof(*e));
+    e->E_tag[0] = e->E_tag[1] = e->E_tag[2] = -100;
+    e->hist_i[0] = e->hist_i[1] = 160; /* P = 100 */
+    ambe_parms_init(&e->qcur);
+    ambe_parms_init(&e->qprev);
+}
+
+void ambe_enc_init_dstar(ambe_encoder *e)
+{
+    ambe_enc_init(e);
+    e->dstar = 1;
+}
+
+#define LOG2_FLOOR (-40820) /* as ambe_enc.c's */
+
+void ambe_enc_shape(const int16_t *shape, int b0, int32_t *log2a)
+{
+    for (int l = 1; l <= DstarLtable[b0]; l++) {
+        uint32_t at = ((DstarW0Q32[b0] >> 6) * (uint32_t)l) >> 12; /* the frequency in 1 / 256 of 125 Hz */
+        int i = (int)(at >> 8), d = (int)(at & 255);
+        int32_t v;
+        i = i > 31 ? 31 : i;
+        v = log2a[l] + shape[i] + (((shape[i + 1] - shape[i]) * d) / 256);
+        log2a[l] = v > LOG2_FLOOR ? v : LOG2_FLOOR;
+    }
+}

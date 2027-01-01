@@ -716,18 +716,6 @@ static int32_t log2_amp(const fit_t *f, int l, int ex, int voiced)
     return v > LOG2_FLOOR ? v : LOG2_FLOOR;
 }
 
-static int32_t shaped(const ambe_encoder *e, uint32_t bins, int l, int32_t log2a) /* harmonic l of bins, Q16 */
-{
-    if (!e->shape) {
-        return log2a;
-    }
-    uint32_t at = (bins * (uint32_t)l) >> 12; /* in 1 / 256 of 125 Hz (16 bins) */
-    int i = (int)(at >> 8), d = (int)(at & 255);
-    i = i > 31 ? 31 : i;
-    log2a += e->shape[i] + (((e->shape[i + 1] - e->shape[i]) * d) >> 8);
-    return log2a > LOG2_FLOOR ? log2a : LOG2_FLOOR;
-}
-
 /* -> b0 of w0; voiced[1..L], log2a[1..L] (Q12), en[1..L] */
 static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int ex, float w0, float level,
                      int *voiced, int32_t *log2a, uint32_t *en)
@@ -761,7 +749,7 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
     }
     for (int l = 1; l <= L; l++) {
         voiced[l] = vb[band[l] < 7 ? band[l] : 7] && f->en[l] > 0;
-        log2a[l] = shaped(e, bins_q16(b0), l, log2_amp(f, l, ex, voiced[l]));
+        log2a[l] = log2_amp(f, l, ex, voiced[l]);
         en[l] = f->en[l];
     }
     return b0;
@@ -773,11 +761,11 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
 #define DSTAR_NOISE_B0 123
 
 /* no speech: the background's amplitudes, unvoiced, of L harmonics of w0 (in 1024-point bins, Q16) */
-static void noise_amplitudes(const ambe_encoder *e, const int16_t *sr, const int16_t *si, int ex, uint32_t w0, int L, int32_t *log2a)
+static void noise_amplitudes(const int16_t *sr, const int16_t *si, int ex, uint32_t w0, int L, int32_t *log2a)
 {
     harmonic_fit(sr, si, w0 >> FSH, L, &fit);
     for (int l = 1; l <= L; l++) {
-        log2a[l] = shaped(e, w0, l, log2_amp(&fit, l, ex, 0));
+        log2a[l] = log2_amp(&fit, l, ex, 0);
     }
 }
 
@@ -1136,15 +1124,6 @@ static void quantize(ambe_encoder *e, int b0, const int *vl, const int32_t *log2
 
 /* ---- the stream ---- */
 
-void ambe_enc_init(ambe_encoder *e)
-{
-    memset(e, 0, sizeof(*e));
-    e->E_tag[0] = e->E_tag[1] = e->E_tag[2] = -100;
-    e->hist_i[0] = e->hist_i[1] = 160; /* P = 100 */
-    ambe_parms_init(&e->qcur);
-    ambe_parms_init(&e->qprev);
-}
-
 /* The input's DC taken out (a microphone's bias, 2500 on the DM-32: with the click at the start of a transmission it
    threw the pitch tracker off to P = 20 and every band went unvoiced; DVSI's encoder high-passes its input too):
    y = x - x1 + (1 - 1/128) y1, about 10 Hz, in integers so that all three encoders agree (py dc_block()) */
@@ -1156,12 +1135,6 @@ static int16_t dc_block(ambe_encoder *e, int16_t x)
     e->dc_x = x;
     int64_t y = e->dc_y >> 15;
     return (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
-}
-
-void ambe_enc_init_dstar(ambe_encoder *e)
-{
-    ambe_enc_init(e);
-    e->dstar = 1;
 }
 
 int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9])
@@ -1204,20 +1177,22 @@ int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9])
     int32_t log2a[58];
     uint32_t en[58];
     int voiced[58];
+    int b0;
     if (speech) {
         float w0;
-        int b0;
         PROF(1, w0 = pitch(e, k, sr, si));
         PROF(2, b0 = harmonics(e, sr, si, ex, w0, level, voiced, log2a, en));
-        PROF(3, quantize(e, b0, voiced, log2a, en, d49));
     } else {
-        int b0 = e->dstar ? DSTAR_NOISE_B0 : 124; /* 124: w0 = 2 pi / 32, L 14 */
-        noise_amplitudes(e, sr, si, ex, e->dstar ? DstarW0Q32[DSTAR_NOISE_B0] >> 6 : 32u << 16,
+        b0 = e->dstar ? DSTAR_NOISE_B0 : 124; /* 124: w0 = 2 pi / 32, L 14 */
+        noise_amplitudes(sr, si, ex, e->dstar ? DstarW0Q32[DSTAR_NOISE_B0] >> 6 : 32u << 16,
                          e->dstar ? DstarLtable[DSTAR_NOISE_B0] : 14, log2a);
         memset(voiced, 0, sizeof(voiced)); /* all unvoiced, voicing code 0 */
         memset(en, 0, sizeof(en));
-        quantize(e, b0, voiced, log2a, en, d49);
     }
+    if (e->shape) {
+        ambe_enc_shape(e->shape, b0, log2a);
+    }
+    PROF(3, quantize(e, b0, voiced, log2a, en, d49));
     if (e->dstar) {
         ambe_dstar_encode_frame(d49, out9);
     } else {

@@ -96,8 +96,8 @@ typedef struct {
     int have_level, last_raw;
     /* quantizer: the decoder mirror */
     ambe_parms qcur, qprev;
-    const int16_t *shape;        /* the spectrum sent: log2 of a gain in Q12 at 0, 125 .. 4000 Hz (33), applied after the
-                                    pitch and the voicing are found, which want the voice's bass; NULL: as it is */
+    const int16_t *shape;        /* D-STAR's: the spectrum sent, log2 of a gain in Q12 at 0, 125 .. 4000 Hz (33 values),
+                                    applied after the pitch and the voicing, which want the bass; NULL: as it is */
     int dstar;                   /* D-STAR's AMBE 3600x2400 (ambe_enc_init_dstar()), else AMBE+2 */
 } ambe_encoder;
 
@@ -108,6 +108,8 @@ void ambe_enc_init_dstar(ambe_encoder *e);
    AMBE_ENC_DELAY frames. At the end, push AMBE_ENC_DELAY frames of zeros to get the last ones. */
 #define AMBE_ENC_DELAY 1
 int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9]);
+/* e->shape on the harmonics of D-STAR's pitch code b0 */
+void ambe_enc_shape(const int16_t *shape, int b0, int32_t *log2a);
 
 /* profiling (-DAMBE_PROFILE): the user defines both; ambe_enc.c adds APB clocks a step into ambe_prof[] */
 #define AMBE_PROF_N 24
