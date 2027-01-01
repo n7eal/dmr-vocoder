@@ -91,6 +91,7 @@ typedef struct {
     float last_w0, prev_p;
     int have_last;
     int prev_bands[8];
+    int growl;                   /* frames a growl may still go on as voiced, ambe_enc_voicing() */
     /* voice activity */
     float floor_db, peak_db;
     int have_level, last_raw;
@@ -110,6 +111,8 @@ void ambe_enc_init_dstar(ambe_encoder *e);
 int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9]);
 /* e->shape on the harmonics of D-STAR's pitch code b0 */
 void ambe_enc_shape(const int16_t *shape, int b0, int32_t *log2a);
+/* the encoder's: how far from periodic a band may be and be voiced, 0 .. 1 */
+float ambe_enc_voicing(ambe_encoder *e, float level, float period, const uint64_t en[9]);
 
 /* profiling (-DAMBE_PROFILE): the user defines both; ambe_enc.c adds APB clocks a step into ambe_prof[] */
 #define AMBE_PROF_N 24

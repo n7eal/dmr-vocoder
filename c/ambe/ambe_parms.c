@@ -249,3 +249,56 @@ void ambe_enc_shape(const int16_t *shape, int b0, int32_t *log2a)
         log2a[l] = v > LOG2_FLOOR ? v : LOG2_FLOOR;
     }
 }
+
+/* ---- the encoder's, here to be in flash: once a frame ---- */
+
+#define QUIET_FULL (-25.0f)
+#define QUIET_NONE (-42.0f)
+/* D-STAR's 8 dB lower, as p25-core's IMBE encoder: the ends of a deep voice's words are 20 dB under its loudest */
+#define DSTAR_QUIET_MORE 8.0f
+#define VOICE_MAX_E 0.85f
+#define VOICE_E_FULL 0.4f
+#define VOICE_E_NONE 0.8f
+#define LONG_P 95.0f
+#define LONG_MAX_E 0.3f
+#define DSTAR_LONG_MAX_E 0.6f
+/* D-STAR: a voice going on, that growls: no steady period, and was sent as noise in the middle of its words. Taken for
+   voiced up to these, where most of the energy is under 1 kHz (not an s) and the voice was clear GROWL_FRAMES ago at
+   most: a car's rumble never is that clear, and would hum */
+#define GROWL_LOW 0.8f
+#define GROWL_CLEAR_E 0.25f
+#define GROWL_FRAMES 15 /* 300 ms */
+#define GROWL_MAX_E 1.0f
+#define GROWL_LONG_MAX_E 0.95f
+#define GROWL_E_FULL 0.8f
+#define GROWL_E_NONE 1.2f
+
+/* how far a band may be from periodic and be voiced: 1 as far as it gets, 0 none is. level: under the speech's peak, dB;
+   period in samples; en[b]: the energy of band b (500 Hz each) */
+float ambe_enc_voicing(ambe_encoder *e, float level, float period, const uint64_t en[9])
+{
+    float te = e->track_e * (1.0f / 65536);
+    float max_e = period >= LONG_P ? LONG_MAX_E : VOICE_MAX_E, full = VOICE_E_FULL, none = VOICE_E_NONE;
+    if (e->dstar) {
+        uint64_t all = 0;
+        for (int b = 0; b < 9; b++) {
+            all += en[b];
+        }
+        e->growl = te < GROWL_CLEAR_E ? GROWL_FRAMES : e->growl > 0 ? e->growl - 1 : 0;
+        if (e->growl && (e->prev_bands[0] || e->prev_bands[1]) && (float)(en[0] + en[1]) > GROWL_LOW * (float)all) {
+            max_e = period >= LONG_P ? GROWL_LONG_MAX_E : GROWL_MAX_E;
+            full = GROWL_E_FULL;
+            none = GROWL_E_NONE;
+        } else if (period >= LONG_P) {
+            max_e = DSTAR_LONG_MAX_E;
+        }
+        level += DSTAR_QUIET_MORE;
+    }
+    float quiet = (level - QUIET_NONE) / (QUIET_FULL - QUIET_NONE);
+    quiet = quiet < 0 ? 0 : quiet > 1 ? 1 : quiet;
+    if (te > max_e) {
+        quiet = 0;
+    }
+    float r = (none - te) / (none - full);
+    return quiet * (r < 0 ? 0 : r > 1 ? 1 : r);
+}

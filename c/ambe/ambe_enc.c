@@ -46,17 +46,7 @@
 #define VOICED_ERR 0.8f
 #define VOICING_HYSTERESIS 2.0f
 #define REFINE_FMAX 3000.0f
-#define QUIET_FULL (-25.0f)
-#define QUIET_NONE (-42.0f)
-/* D-STAR's 8 dB lower, as p25-core's IMBE encoder: the ends of a deep voice's words are 20 dB under its loudest */
-#define DSTAR_QUIET_MORE 8.0f
 #define HOLD_E Q16(0.8)
-#define VOICE_MAX_E 0.85f
-#define VOICE_E_FULL 0.4f
-#define VOICE_E_NONE 0.8f
-#define LONG_P 95.0f
-#define LONG_MAX_E 0.3f
-#define DSTAR_LONG_MAX_E 0.6f
 #define SUBMULT_TOL Q16(0.05)
 #define SUBMULT_MAXERR Q16(1.0)
 #define SUBMULT_GIVE_UP Q16(0.1) /* refine(): a submultiple's search given up this far above its bar */
@@ -735,17 +725,7 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
         e_b[band[l]] += f->en[l] - f->proj[l];
         n_b[band[l]] += f->en[l];
     }
-    float te = e->track_e * (1.0f / 65536);
-    if (dstar_rate) {
-        level += DSTAR_QUIET_MORE;
-    }
-    float quiet = (level - QUIET_NONE) / (QUIET_FULL - QUIET_NONE);
-    quiet = quiet < 0 ? 0 : quiet > 1 ? 1 : quiet;
-    if (te > (1 / f0 >= LONG_P ? (dstar_rate ? DSTAR_LONG_MAX_E : LONG_MAX_E) : VOICE_MAX_E)) {
-        quiet = 0;
-    }
-    float r = (VOICE_E_NONE - te) / (VOICE_E_NONE - VOICE_E_FULL);
-    quiet *= r < 0 ? 0 : r > 1 ? 1 : r;
+    float quiet = ambe_enc_voicing(e, level, 1 / f0, n_b);
     int vb[8];
     for (int b = 0; b < 8; b++) {
         float thr = VOICED_ERR * quiet * (e->prev_bands[b] ? VOICING_HYSTERESIS : 1 / VOICING_HYSTERESIS);
