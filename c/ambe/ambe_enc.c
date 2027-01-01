@@ -47,6 +47,7 @@
 #define VOICED_ERR 0.8f
 #define VOICING_HYSTERESIS 2.0f
 #define REFINE_FMAX 3000.0f
+#define REFINE_LMAX 24 /* a deep voice's frame takes no longer than others: DMR's timeslots can't wait for it */
 /* as p25-core's IMBE encoder, 8 dB lower than the Python reference: the ends of a deep voice's words are 20 dB under
    its loudest */
 #define QUIET_FULL (-33.0f)
@@ -303,12 +304,14 @@ static uint32_t bins_of_period(float q) /* w0 = 2 pi / q in bins, Q16 */
     return (uint32_t)((67108864 >> FSH) / q);
 }
 
-/* sum(err) / sum(en) below REFINE_FMAX, Q16 */
+static int dstar_rate; /* rate == &RATE_DSTAR */
+
+/* sum(err) / sum(en) below REFINE_FMAX, Q16; AMBE+2: of REFINE_LMAX harmonics at most */
 static int32_t fit_error(const int16_t *sr, const int16_t *si, float q)
 {
     fit_t *f = &fit;
     int L = (int)(REFINE_FMAX / (8000.0f / q));
-    L = L < 1 ? 1 : L;
+    L = L < 1 ? 1 : L > REFINE_LMAX && !dstar_rate ? REFINE_LMAX : L;
     PROF(5, harmonic_fit(sr, si, bins_of_period(q), L, f));
     uint32_t t0_ = 0;
 #ifdef AMBE_PROFILE
@@ -659,7 +662,6 @@ static const rate_t RATE_DSTAR = {124, /* 124, 125: silence, 126, 127: a tone */
                                   16, 64, DstarDgQ12, DstarPRBA24Q12, DstarPRBA58Q12,
                                   {DstarHOCb5Q12, DstarHOCb6Q12, DstarHOCb7Q12, DstarHOCb8Q12}, {16, 16, 16, 8}, {1, 1, 1, 2}};
 static const rate_t *rate = &RATE_DMR;
-static int dstar_rate; /* rate == &RATE_DSTAR */
 
 static float f0_of(int b0) /* cycles a sample */
 {
