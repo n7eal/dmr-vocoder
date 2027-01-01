@@ -716,6 +716,18 @@ static int32_t log2_amp(const fit_t *f, int l, int ex, int voiced)
     return v > LOG2_FLOOR ? v : LOG2_FLOOR;
 }
 
+static int32_t shaped(const ambe_encoder *e, uint32_t bins, int l, int32_t log2a) /* harmonic l of bins, Q16 */
+{
+    if (!e->shape) {
+        return log2a;
+    }
+    uint32_t at = (bins * (uint32_t)l) >> 12; /* in 1 / 256 of 125 Hz (16 bins) */
+    int i = (int)(at >> 8), d = (int)(at & 255);
+    i = i > 31 ? 31 : i;
+    log2a += e->shape[i] + (((e->shape[i + 1] - e->shape[i]) * d) >> 8);
+    return log2a > LOG2_FLOOR ? log2a : LOG2_FLOOR;
+}
+
 /* -> b0 of w0; voiced[1..L], log2a[1..L] (Q12), en[1..L] */
 static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int ex, float w0, float level,
                      int *voiced, int32_t *log2a, uint32_t *en)
@@ -749,7 +761,7 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
     }
     for (int l = 1; l <= L; l++) {
         voiced[l] = vb[band[l] < 7 ? band[l] : 7] && f->en[l] > 0;
-        log2a[l] = log2_amp(f, l, ex, voiced[l]);
+        log2a[l] = shaped(e, bins_q16(b0), l, log2_amp(f, l, ex, voiced[l]));
         en[l] = f->en[l];
     }
     return b0;
@@ -761,11 +773,11 @@ static int harmonics(ambe_encoder *e, const int16_t *sr, const int16_t *si, int 
 #define DSTAR_NOISE_B0 123
 
 /* no speech: the background's amplitudes, unvoiced, of L harmonics of w0 (in 1024-point bins, Q16) */
-static void noise_amplitudes(const int16_t *sr, const int16_t *si, int ex, uint32_t w0, int L, int32_t *log2a)
+static void noise_amplitudes(const ambe_encoder *e, const int16_t *sr, const int16_t *si, int ex, uint32_t w0, int L, int32_t *log2a)
 {
     harmonic_fit(sr, si, w0 >> FSH, L, &fit);
     for (int l = 1; l <= L; l++) {
-        log2a[l] = log2_amp(&fit, l, ex, 0);
+        log2a[l] = shaped(e, w0, l, log2_amp(&fit, l, ex, 0));
     }
 }
 
@@ -1200,7 +1212,7 @@ int ambe_enc_frame(ambe_encoder *e, const int16_t in[AMBE_N], uint8_t out9[9])
         PROF(3, quantize(e, b0, voiced, log2a, en, d49));
     } else {
         int b0 = e->dstar ? DSTAR_NOISE_B0 : 124; /* 124: w0 = 2 pi / 32, L 14 */
-        noise_amplitudes(sr, si, ex, e->dstar ? DstarW0Q32[DSTAR_NOISE_B0] >> 6 : 32u << 16,
+        noise_amplitudes(e, sr, si, ex, e->dstar ? DstarW0Q32[DSTAR_NOISE_B0] >> 6 : 32u << 16,
                          e->dstar ? DstarLtable[DSTAR_NOISE_B0] : 14, log2a);
         memset(voiced, 0, sizeof(voiced)); /* all unvoiced, voicing code 0 */
         memset(en, 0, sizeof(en));

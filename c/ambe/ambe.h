@@ -96,6 +96,8 @@ typedef struct {
     int have_level, last_raw;
     /* quantizer: the decoder mirror */
     ambe_parms qcur, qprev;
+    const int16_t *shape;        /* the spectrum sent: log2 of a gain in Q12 at 0, 125 .. 4000 Hz (33), applied after the
+                                    pitch and the voicing are found, which want the voice's bass; NULL: as it is */
     int dstar;                   /* D-STAR's AMBE 3600x2400 (ambe_enc_init_dstar()), else AMBE+2 */
 } ambe_encoder;
 
